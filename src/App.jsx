@@ -333,6 +333,16 @@ function Checkout() {
         .insert(orderItems);
 
       if (itemsError) throw itemsError;
+      const { data: notificationData, error: notificationError } =
+  await supabase.functions.invoke('order-notification', {
+    body: { order_id: orderId }
+  });
+
+if (notificationError) {
+  console.error('Email notification error:', notificationError);
+} else {
+  console.log('Email notification response:', notificationData);
+}
 
       clear();
 
@@ -519,31 +529,111 @@ function About() {
 function Contact() {
   const [form, setForm] = useState({ name: '', mobile: '', message: '' });
   const [status, setStatus] = useState('');
-  const submit = async e => {
-    e.preventDefault();
-    setStatus('');
-    if (!/^[6-9]\d{9}$/.test(form.mobile)) { setStatus('Please enter a valid 10-digit mobile number.'); return; }
-    if (!supabase) { setStatus('Enquiry form needs database setup. Please contact us on WhatsApp.'); return; }
-    const { error } = await supabase.from('customer_enquiries').insert({ name: form.name, mobile: form.mobile, message: form.message });
-    setStatus(error ? error.message : 'Thank you! Your enquiry has been submitted.');
-    if (!error) setForm({ name: '', mobile: '', message: '' });
-  };
-  return (
-    <main className="container page">
-      <PageIntro label="GET IN TOUCH" title="We’d love to hear from you" text="Questions about products or pricing? Contact our team." />
-      <div className="contact-grid">
-        <div className="contact-card"><h2>{BUSINESS}</h2><p><MapPin /> Ghugii, Post Mendha, Taluka & District Dharashiv, Maharashtra, India</p><p><Phone /> <a href={`tel:${PHONE}`}>{PHONE}</a> / <a href={`tel:${ALT_PHONE}`}>{ALT_PHONE}</a></p><a href={`https://wa.me/${WHATSAPP}`} target="_blank" rel="noreferrer"><MessageCircle /> WhatsApp Us</a></div>
-        <form className="form-card" onSubmit={submit}>
-          <div className="field"><label>Your name</label><input required value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
-          <div className="field"><label>Mobile number</label><input required maxLength="10" inputMode="numeric" value={form.mobile} onChange={e => setForm({ ...form, mobile: e.target.value })} /></div>
-          <div className="field"><label>Message</label><textarea required rows="4" value={form.message} onChange={e => setForm({ ...form, message: e.target.value })} /></div>
-          {status && <p className={status.startsWith('Thank') ? 'success-message' : 'error-message'}>{status}</p>}
-          <button className="btn" type="submit">Send Enquiry</button>
-        </form>
-      </div>
-    </main>
-  );
-}
+
+const submit = async e => {
+  e.preventDefault();
+  setError('');
+
+  if (!items.length) {
+    setError('Your cart is empty.');
+    return;
+  }
+
+  if (!/^[6-9]\d{9}$/.test(form.mobile)) {
+    setError('Please enter a valid 10-digit mobile number.');
+    return;
+  }
+
+  if (items.some(x => x.price_on_request || x.price == null)) {
+    setError('Please confirm the price of all products before ordering.');
+    return;
+  }
+
+  if (!supabase) {
+    setError('Supabase is not configured.');
+    return;
+  }
+
+  setBusy(true);
+
+  try {
+    const { data: dbProducts, error: productError } = await supabase
+      .from('products')
+      .select('id, name');
+
+    if (productError) throw productError;
+
+    const orderId = crypto.randomUUID();
+
+    const { error: orderError } = await supabase
+      .from('orders')
+      .insert({
+        id: orderId,
+        customer_name: form.full_name,
+        mobile: form.mobile,
+        address: form.address,
+        village: form.village,
+        instructions: form.instructions,
+        total,
+        status: 'Pending',
+        payment_method: paymentMethod,
+        payment_status: 'Pending'
+      });
+
+    if (orderError) throw orderError;
+
+    const orderItems = items.map(x => {
+      const matchedProduct = dbProducts.find(
+        p => p.id === x.id ||
+          p.name.trim().toLowerCase() === x.name.trim().toLowerCase()
+      );
+
+      if (!matchedProduct) {
+        throw new Error(`Product not found in database: ${x.name}`);
+      }
+
+      return {
+        order_id: orderId,
+        product_id: matchedProduct.id,
+        product_name: x.name,
+        quantity: x.quantity,
+        unit: x.unit,
+        unit_price: Number(x.price),
+        line_total: Number(x.price) * x.quantity
+      };
+    });
+
+    const { error: itemsError } = await supabase
+      .from('order_items')
+      .insert(orderItems);
+
+    if (itemsError) throw itemsError;
+
+    // Send order notification
+    const { data: notificationData, error: notificationError } =
+      await supabase.functions.invoke('order-notification', {
+        body: { order_id: orderId }
+      });
+
+    if (notificationError) {
+      console.error('Notification error:', notificationError);
+    } else {
+      console.log('Notification response:', notificationData);
+    }
+
+    clear();
+
+    nav('/confirmation', {
+      state: { orderId, total, paymentMethod }
+    });
+
+  } catch (err) {
+    setError(err.message || 'Unable to place your order.');
+  } finally {
+    setBusy(false);
+  }
+};
+
 
 function AdminLogin() {
   const [email, setEmail] = useState('');
