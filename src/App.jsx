@@ -337,10 +337,18 @@ function Checkout() {
   await supabase.functions.invoke('order-notification', {
     body: { order_id: orderId }
   });
-
 if (notificationError) {
-  console.error('Email notification error:', notificationError);
-} else {
+  let errorDetails = '';
+
+  try {
+    errorDetails = await notificationError.context.json();
+  } catch (e) {
+    errorDetails = 'Could not read error response';
+  }
+
+  console.error('Email notification error:', errorDetails);
+}
+else {
   console.log('Email notification response:', notificationData);
 }
 
